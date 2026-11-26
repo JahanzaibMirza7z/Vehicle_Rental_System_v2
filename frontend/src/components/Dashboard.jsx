@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FaCar, FaClock, FaCheck, FaHourglassHalf } from 'react-icons/fa';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import API_BASE_URL from '../config/api';
 
 function Dashboard() {
     const [rentals, setRentals] = useState([]);
@@ -18,31 +19,12 @@ function Dashboard() {
     const [loading, setLoading] = useState(true);
     const navigate = useNavigate();
 
-    useEffect(() => {
-        // Check if user is logged in
-        const isAuthenticated = localStorage.getItem('isAuthenticated') === 'true';
-        if (!isAuthenticated) {
-            navigate('/login');
-            return;
-        }
-
-        const userRole = localStorage.getItem('userRole');
-        if(userRole === "Admin") {
-            setIsAdmin(true);
-        }
-        
-        fetchDashboardData(userRole);
-    }, []);
-    useEffect(() => {
-        console.log("Vehicle Types:", vehicleTypes);
-    }, [vehicleTypes]);
-
-    const fetchDashboardData = async (userRole) => {
+    const fetchDashboardData = useCallback(async (userRole) => {
         try {
             const customerId = localStorage.getItem('customerId');
             const endpoint = (userRole==="Admin") ? '/rentals/all' : `/rentals/customer/${customerId}`;
             
-            const response = await fetch(`http://localhost:3060${endpoint}`);
+            const response = await fetch(`${API_BASE_URL}${endpoint}`);
             const data = await response.json();       
             // Ensure data is an array before setting it to rentals
             const rentalData = Array.isArray(data) ? data : [];
@@ -59,12 +41,12 @@ function Dashboard() {
 
             if (userRole === "Admin") {
                 // Fetch popular vehicles
-                const popularResponse = await fetch('http://localhost:3060/analytics/popular-vehicles');
+                const popularResponse = await fetch(`${API_BASE_URL}/analytics/popular-vehicles`);
                 const popularData = await popularResponse.json();
                 setPopularVehicles(Array.isArray(popularData) ? popularData : []);
 
                 // Fetch vehicle type distribution
-                const typesResponse = await fetch('http://localhost:3060/analytics/vehicle-types');
+                const typesResponse = await fetch(`${API_BASE_URL}/analytics/vehicle-types`);
                 const result = await typesResponse.json();
                 const typesData = result.map(item => ({
                     ...item,
@@ -73,14 +55,14 @@ function Dashboard() {
                 setVehicleTypes(Array.isArray(typesData) ? typesData : []);
 
                 // Fetch revenue data
-                const revenueResponse = await fetch('http://localhost:3060/analytics/revenue');
+                const revenueResponse = await fetch(`${API_BASE_URL}/analytics/revenue`);
                 const revenueData = await revenueResponse.json();
                 setRevenue(Array.isArray(revenueData) ? revenueData : []);
             } else {
                 // For customers with no current rentals, fetch popular available vehicles as suggestions
                 const ongoingRentals = rentalData.filter(rental => rental.status === 'Ongoing');
                 if (ongoingRentals.length === 0) {
-                    const suggestionsResponse = await fetch('http://localhost:3060/analytics/available-popular-vehicles');
+                    const suggestionsResponse = await fetch(`${API_BASE_URL}/analytics/available-popular-vehicles`);
                     const suggestionsData = await suggestionsResponse.json();
                     setPopularVehicles(Array.isArray(suggestionsData) ? suggestionsData : []);
                 }
@@ -101,7 +83,26 @@ function Dashboard() {
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        // Check if user is logged in
+        const isAuthenticated = localStorage.getItem('isAuthenticated') === 'true';
+        if (!isAuthenticated) {
+            navigate('/login');
+            return;
+        }
+
+        const userRole = localStorage.getItem('userRole');
+        if(userRole === "Admin") {
+            setIsAdmin(true);
+        }
+        
+        fetchDashboardData(userRole);
+    }, [navigate, fetchDashboardData]);
+    useEffect(() => {
+        console.log("Vehicle Types:", vehicleTypes);
+    }, [vehicleTypes]);
 
     const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8'];
 

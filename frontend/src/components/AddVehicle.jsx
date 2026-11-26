@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import API_BASE_URL from '../config/api';
 
 const AddVehicle = () => {
     const navigate = useNavigate();
@@ -64,7 +65,7 @@ const AddVehicle = () => {
             delete submitData.customColor;
             delete submitData.customType;
 
-            const response = await fetch('http://localhost:3060/vehicles', {
+            const response = await fetch(`${API_BASE_URL}/vehicles`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

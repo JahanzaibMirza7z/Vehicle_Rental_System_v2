@@ -4,8 +4,11 @@
   "description": "demo",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "nodemon"
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "validate": "node --check server.js && node --check database.js",
+    "test": "jest --runInBand --coverage",
+    "test:ci": "jest --ci --runInBand --coverage"
   },
   "keywords": [
     "demo",
@@ -16,10 +19,13 @@
   "license": "ISC",
   "dependencies": {
     "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "pg": "^8.14.1"
   },
   "devDependencies": {
-    "nodemon": "^3.1.9"
+    "jest": "^29.7.0",
+    "nodemon": "^3.1.9",
+    "supertest": "^7.0.0"
   }
 }

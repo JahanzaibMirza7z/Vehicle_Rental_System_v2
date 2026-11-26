@@ -1,8 +1,9 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import CarDetailsCard from "./CarDetailsCard"
+import API_BASE_URL from "../config/api"
 
 const SearchPage = () => {
   // Sample data for dropdowns
@@ -50,32 +51,13 @@ const SearchPage = () => {
   const [selectedVehicleId, setSelectedVehicleId] = useState(null)
   const navigate = useNavigate()
   
-  useEffect(() => {
-    // Check if the user is an admin and redirect if needed
-    const userRole = localStorage.getItem('userRole');
-    
-    if (userRole === 'Admin' && window.location.hash === '#/search') {
-      navigate('/admin/search');
-      return;
-    }
-    
-    // Check if we have a vehicle to book from the reviews page
-    if (location.state?.selectedVehicleId && location.state?.bookNow) {
-      const vehicleId = location.state.selectedVehicleId
-      setSelectedVehicleId(vehicleId)
-      
-      // Fetch the specific vehicle and show it in results
-      fetchVehicle(vehicleId)
-    }
-  }, [location, navigate])
-  
   // Fetch a specific vehicle by ID
-  const fetchVehicle = async (vehicleId) => {
+  const fetchVehicle = useCallback(async (vehicleId) => {
     try {
       setIsLoading(true)
       setHasSearched(true)
       
-      const response = await fetch(`http://localhost:3060/search?availability=true`)
+      const response = await fetch(`${API_BASE_URL}/search?availability=true`)
       if (response.ok) {
         const allVehicles = await response.json()
         
@@ -94,7 +76,26 @@ const SearchPage = () => {
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    // Check if the user is an admin and redirect if needed
+    const userRole = localStorage.getItem('userRole');
+    
+    if (userRole === 'Admin' && window.location.hash === '#/search') {
+      navigate('/admin/search');
+      return;
+    }
+    
+    // Check if we have a vehicle to book from the reviews page
+    if (location.state?.selectedVehicleId && location.state?.bookNow) {
+      const vehicleId = location.state.selectedVehicleId
+      setSelectedVehicleId(vehicleId)
+      
+      // Fetch the specific vehicle and show it in results
+      fetchVehicle(vehicleId)
+    }
+  }, [location, navigate, fetchVehicle])
 
   // Handle input changes
   const handleInputChange = (e) => {
@@ -127,7 +128,7 @@ const SearchPage = () => {
     }
 
     try {
-      const response = await fetch(`http://localhost:3060/models/${brand}`)
+      const response = await fetch(`${API_BASE_URL}/models/${brand}`)
       const data = await response.json()
 
       if (data) {
@@ -161,7 +162,7 @@ const SearchPage = () => {
 
       // Make API call with query parameters
       console.log(queryParams.toString())
-      const response = await fetch(`http://localhost:3060/search?${queryParams.toString()}`)
+      const response = await fetch(`${API_BASE_URL}/search?${queryParams.toString()}`)
       const data = await response.json()
         console.log(data)
       setSearchResults(data)

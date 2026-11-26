@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { FaSearch } from 'react-icons/fa';
+import API_BASE_URL from '../config/api';
 
 const AdminVehicles = () => {
     const [vehicles, setVehicles] = useState([]);
@@ -27,9 +28,22 @@ const AdminVehicles = () => {
     const itemsPerPage = 20;
     const maxPageButtons = 5;
 
+    const fetchVehicles = useCallback(async () => {
+        try {
+            setLoading(true);
+            const response = await fetch(`${API_BASE_URL}/search`);
+            const data = await response.json();
+            setVehicles(data);
+        } catch (error) {
+            console.error('Error fetching vehicles:', error);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
     useEffect(() => {
         fetchVehicles();
-    }, [currentPage]);
+    }, [fetchVehicles]);
 
     const fetchModelsByBrand = async (brand) => {
         if (brand === "All Brands") {
@@ -38,7 +52,7 @@ const AdminVehicles = () => {
         }
 
         try {
-            const response = await fetch(`http://localhost:3060/models/${brand}`);
+            const response = await fetch(`${API_BASE_URL}/models/${brand}`);
             const data = await response.json();
 
             if (data) {
@@ -67,19 +81,6 @@ const AdminVehicles = () => {
         }
     };
 
-    const fetchVehicles = async () => {
-        try {
-            setLoading(true);
-            const response = await fetch('http://localhost:3060/search');
-            const data = await response.json();
-            setVehicles(data);
-        } catch (error) {
-            console.error('Error fetching vehicles:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
     // Sort vehicles by availability
     const sortVehiclesByAvailability = (vehicles, sortType) => {
         if (sortType === 'all') return vehicles;
@@ -105,7 +106,7 @@ const AdminVehicles = () => {
             if (searchParams.color !== "All Colors") queryParams.append('color', searchParams.color);
             if (searchParams.transmission !== "All Transmissions") queryParams.append('transmission', searchParams.transmission);
 
-            const response = await fetch(`http://localhost:3060/search?${queryParams.toString()}`);
+            const response = await fetch(`${API_BASE_URL}/search?${queryParams.toString()}`);
             const data = await response.json();
             const sortedData = sortVehiclesByAvailability(data, availabilitySort);
             setVehicles(sortedData);

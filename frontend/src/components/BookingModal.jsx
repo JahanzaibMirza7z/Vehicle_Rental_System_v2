@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import API_BASE_URL from '../config/api';
 
 const BookingModal = ({ car, isOpen, onClose, onConfirm }) => {
   const [startDate, setStartDate] = useState('');
@@ -10,27 +11,10 @@ const BookingModal = ({ car, isOpen, onClose, onConfirm }) => {
   const [maintenanceDates, setMaintenanceDates] = useState([]);
   const [maintenanceConflict, setMaintenanceConflict] = useState(false);
 
-  // Reset form when modal opens/closes or car changes
-  useEffect(() => {
-    if (isOpen) {
-      setStartDate('');
-      setEndDate('');
-      setTotalDays(0);
-      setTotalFee(0);
-      setError('');
-      setMaintenanceConflict(false);
-      
-      // Fetch maintenance dates for this vehicle
-      if (car && car.vehicle_id) {
-        fetchMaintenanceDates(car.vehicle_id);
-      }
-    }
-  }, [isOpen, car]);
-
   // Fetch maintenance dates for the vehicle
-  const fetchMaintenanceDates = async (vehicleId) => {
+  const fetchMaintenanceDates = useCallback(async (vehicleId) => {
     try {
-      const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}/maintenance-dates`);
+      const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}/maintenance-dates`);
       if (response.ok) {
         const data = await response.json();
         
@@ -48,13 +32,30 @@ const BookingModal = ({ car, isOpen, onClose, onConfirm }) => {
     } catch (error) {
       console.error('Error fetching maintenance dates:', error);
     }
-  };
+  }, []);
+
+  // Reset form when modal opens/closes or car changes
+  useEffect(() => {
+    if (isOpen) {
+      setStartDate('');
+      setEndDate('');
+      setTotalDays(0);
+      setTotalFee(0);
+      setError('');
+      setMaintenanceConflict(false);
+      
+      // Fetch maintenance dates for this vehicle
+      if (car && car.vehicle_id) {
+        fetchMaintenanceDates(car.vehicle_id);
+      }
+    }
+  }, [isOpen, car, fetchMaintenanceDates]);
 
   // Check for maintenance conflicts using backend API
   const checkServerMaintenanceConflict = async (vehicleId, startDate, endDate) => {
     try {
       const response = await fetch(
-        `http://localhost:3060/maintenance/check-conflicts?vehicleId=${vehicleId}&startDate=${startDate}&endDate=${endDate}`
+        `${API_BASE_URL}/maintenance/check-conflicts?vehicleId=${vehicleId}&startDate=${startDate}&endDate=${endDate}`
       );
       
       if (response.ok) {

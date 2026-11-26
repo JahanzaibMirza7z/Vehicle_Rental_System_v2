@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import API_BASE_URL from '../config/api';
 
 const Payment = () => {
     const [cardNumber, setCardNumber] = useState('');
@@ -101,7 +102,7 @@ const Payment = () => {
         
         try {
             // Process payment
-            const response = await fetch('http://localhost:3060/payments', {
+            const response = await fetch(`${API_BASE_URL}/payments`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

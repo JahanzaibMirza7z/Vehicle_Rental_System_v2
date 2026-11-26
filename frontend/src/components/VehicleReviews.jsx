@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { FaStar } from 'react-icons/fa';
+import API_BASE_URL from '../config/api';
 
 function VehicleReviews() {
     const [vehicle, setVehicle] = useState(null);
@@ -13,21 +14,10 @@ function VehicleReviews() {
     const { vehicleId } = useParams();
     const navigate = useNavigate();
     
-    useEffect(() => {
-        // Check if user is admin
-        const userRole = localStorage.getItem('userRole');
-        if (userRole === 'Admin') {
-            setIsAdmin(true);
-        }
-        
-        fetchVehicleReviews();
-        fetchVehicleRating();
-    }, [vehicleId]);
-    
-    const fetchVehicleReviews = async () => {
+    const fetchVehicleReviews = useCallback(async () => {
         try {
             setLoading(true);
-            const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}/reviews`);
+            const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}/reviews`);
             
             if (!response.ok) {
                 throw new Error('Failed to fetch vehicle reviews');
@@ -42,11 +32,11 @@ function VehicleReviews() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [vehicleId]);
     
-    const fetchVehicleRating = async () => {
+    const fetchVehicleRating = useCallback(async () => {
         try {
-            const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}/rating`);
+            const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}/rating`);
             
             if (response.ok) {
                 const data = await response.json();
@@ -58,7 +48,18 @@ function VehicleReviews() {
         } catch (err) {
             console.error('Error fetching vehicle rating:', err);
         }
-    };
+    }, [vehicleId]);
+
+    useEffect(() => {
+        // Check if user is admin
+        const userRole = localStorage.getItem('userRole');
+        if (userRole === 'Admin') {
+            setIsAdmin(true);
+        }
+        
+        fetchVehicleReviews();
+        fetchVehicleRating();
+    }, [vehicleId, fetchVehicleReviews, fetchVehicleRating]);
     
     const handleRentNowClick = () => {
         // Check if the user is logged in by checking localStorage

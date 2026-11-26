@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import ReviewModal from './ReviewModal';
 import { jsPDF } from 'jspdf';
 import { autoTable } from 'jspdf-autotable';
 import { FaStar } from 'react-icons/fa';
+import API_BASE_URL from '../config/api';
 
 function Bookings() {
     const [bookings, setBookings] = useState([]);
@@ -21,6 +22,126 @@ function Bookings() {
 
     // Define status tabs
     const statusTabs = ['All', 'Awaiting Approval', 'Pending', 'Ongoing', 'Completed', 'Cancelled'];
+
+    // Update rental statuses based on return dates
+    const updateRentalStatuses = useCallback(async () => {
+        try {
+            const response = await fetch(`${API_BASE_URL}/rentals/update-status`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            });
+            
+            if (!response.ok) {
+                console.error('Failed to update rental statuses');
+                return;
+            }
+            
+            const result = await response.json();
+            console.log(`Updated ${result.updated} rental(s) to Completed status`);
+        } catch (err) {
+            console.error('Error updating rental statuses:', err);
+        }
+    }, []);
+
+    // Check if customer has already reviewed completed bookings
+    const checkExistingReviews = useCallback(async (completedBookings) => {
+        const reviewStatus = {};
+        
+        try {
+            await Promise.all(completedBookings.map(async (booking) => {
+                const response = await fetch(`${API_BASE_URL}/reviews/check?rental_id=${booking.rental_id}`);
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    reviewStatus[booking.rental_id] = data.hasReviewed;
+                }
+            }));
+            
+            setReviewedBookings(reviewStatus);
+        } catch (err) {
+            console.error('Error checking review status:', err);
+        }
+    }, []);
+
+    // Fetch ratings for all vehicles in bookings
+    const fetchVehicleRatings = useCallback(async (bookingsData) => {
+        const ratings = {};
+        
+        try {
+            await Promise.all(bookingsData.map(async (booking) => {
+                const vehicleId = booking.vehicle_id;
+                // Skip if we already have the rating
+                if (ratings[vehicleId]) return;
+                
+                const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}/rating`);
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    ratings[vehicleId] = {
+                        average: parseFloat(data.average_rating) || 0,
+                        count: parseInt(data.review_count) || 0
+                    };
+                }
+            }));
+            
+            setVehicleRatings(ratings);
+        } catch (err) {
+            console.error('Error fetching vehicle ratings:', err);
+        }
+    }, []);
+
+    const fetchCustomerBookings = useCallback(async () => {
+        try {
+            setLoading(true);
+            const customerId = localStorage.getItem('customerId');
+            const response = await fetch(`${API_BASE_URL}/rentals/customer/${customerId}`);
+            
+            if (!response.ok) {
+                throw new Error('Failed to fetch bookings');
+            }
+            
+            const data = await response.json();
+            setBookings(data);
+            setFilteredBookings(data);
+            
+            // Check completed bookings for existing reviews
+            const completedBookings = data.filter(booking => booking.status === 'Completed');
+            await checkExistingReviews(completedBookings);
+            
+            // Fetch ratings for all vehicles
+            await fetchVehicleRatings(data);
+        } catch (err) {
+            console.error('Error fetching bookings:', err);
+            setError('Failed to load bookings. Please try again later.');
+        } finally {
+            setLoading(false);
+        }
+    }, [checkExistingReviews, fetchVehicleRatings]);
+
+    const fetchAdminBookings = useCallback(async () => {
+        try {
+            setLoading(true);
+            const response = await fetch(`${API_BASE_URL}/rentals/all`);
+            
+            if (!response.ok) {
+                throw new Error('Failed to fetch bookings');
+            }
+            
+            const data = await response.json();
+            setBookings(data);
+            setFilteredBookings(data);
+            
+            // Fetch ratings for all vehicles
+            await fetchVehicleRatings(data);
+        } catch (err) {
+            console.error('Error fetching bookings:', err);
+            setError('Failed to load bookings. Please try again later.');
+        } finally {
+            setLoading(false);
+        }
+    }, [fetchVehicleRatings]);
 
     useEffect(() => {
         // Check if user is logged in
@@ -55,7 +176,7 @@ function Bookings() {
             }
             fetchCustomerBookings();
         }
-    }, [navigate]);
+    }, [navigate, updateRentalStatuses, fetchAdminBookings, fetchCustomerBookings]);
 
     // Filter bookings when tab changes or bookings are updated
     useEffect(() => {
@@ -66,82 +187,9 @@ function Bookings() {
         }
     }, [activeTab, bookings]);
 
-    // Update rental statuses based on return dates
-    const updateRentalStatuses = async () => {
-        try {
-            const response = await fetch('http://localhost:3060/rentals/update-status', {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                }
-            });
-            
-            if (!response.ok) {
-                console.error('Failed to update rental statuses');
-                return;
-            }
-            
-            const result = await response.json();
-            console.log(`Updated ${result.updated} rental(s) to Completed status`);
-        } catch (err) {
-            console.error('Error updating rental statuses:', err);
-        }
-    };
-
-    const fetchCustomerBookings = async () => {
-        try {
-            setLoading(true);
-            const customerId = localStorage.getItem('customerId');
-            const response = await fetch(`http://localhost:3060/rentals/customer/${customerId}`);
-            
-            if (!response.ok) {
-                throw new Error('Failed to fetch bookings');
-            }
-            
-            const data = await response.json();
-            setBookings(data);
-            setFilteredBookings(data);
-            
-            // Check completed bookings for existing reviews
-            const completedBookings = data.filter(booking => booking.status === 'Completed');
-            await checkExistingReviews(completedBookings, customerId);
-            
-            // Fetch ratings for all vehicles
-            await fetchVehicleRatings(data);
-        } catch (err) {
-            console.error('Error fetching bookings:', err);
-            setError('Failed to load bookings. Please try again later.');
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const fetchAdminBookings = async () => {
-        try {
-            setLoading(true);
-            const response = await fetch('http://localhost:3060/rentals/all');
-            
-            if (!response.ok) {
-                throw new Error('Failed to fetch bookings');
-            }
-            
-            const data = await response.json();
-            setBookings(data);
-            setFilteredBookings(data);
-            
-            // Fetch ratings for all vehicles
-            await fetchVehicleRatings(data);
-        } catch (err) {
-            console.error('Error fetching bookings:', err);
-            setError('Failed to load bookings. Please try again later.');
-        } finally {
-            setLoading(false);
-        }
-    };
-
     const handleApproveBooking = async (rental_id) => {
         try {
-            const response = await fetch(`http://localhost:3060/rentals/${rental_id}/approve`, {
+            const response = await fetch(`${API_BASE_URL}/rentals/${rental_id}/approve`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
@@ -167,7 +215,7 @@ function Bookings() {
         }
         
         try {
-            const response = await fetch(`http://localhost:3060/rentals/${rental_id}/reject`, {
+            const response = await fetch(`${API_BASE_URL}/rentals/${rental_id}/reject`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
@@ -277,7 +325,7 @@ function Bookings() {
 
     const handleSubmitReview = async (reviewData) => {
         try {
-            const response = await fetch('http://localhost:3060/reviews', {
+            const response = await fetch(`${API_BASE_URL}/reviews`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -326,53 +374,6 @@ function Bookings() {
                 return 'bg-purple-100 text-purple-800';
             default:
                 return 'bg-gray-100 text-gray-800';
-        }
-    };
-
-    // Check if customer has already reviewed completed bookings
-    const checkExistingReviews = async (completedBookings, customerId) => {
-        const reviewStatus = {};
-        
-        try {
-            await Promise.all(completedBookings.map(async (booking) => {
-                const response = await fetch(`http://localhost:3060/reviews/check?rental_id=${booking.rental_id}`);
-                
-                if (response.ok) {
-                    const data = await response.json();
-                    reviewStatus[booking.rental_id] = data.hasReviewed;
-                }
-            }));
-            
-            setReviewedBookings(reviewStatus);
-        } catch (err) {
-            console.error('Error checking review status:', err);
-        }
-    };
-
-    // Fetch ratings for all vehicles in bookings
-    const fetchVehicleRatings = async (bookingsData) => {
-        const ratings = {};
-        
-        try {
-            await Promise.all(bookingsData.map(async (booking) => {
-                const vehicleId = booking.vehicle_id;
-                // Skip if we already have the rating
-                if (ratings[vehicleId]) return;
-                
-                const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}/rating`);
-                
-                if (response.ok) {
-                    const data = await response.json();
-                    ratings[vehicleId] = {
-                        average: parseFloat(data.average_rating) || 0,
-                        count: parseInt(data.review_count) || 0
-                    };
-                }
-            }));
-            
-            setVehicleRatings(ratings);
-        } catch (err) {
-            console.error('Error fetching vehicle ratings:', err);
         }
     };
 

@@ -12,7 +12,6 @@
 /build
 
 # misc
-Vehicle_Rental_System\backend\database.js
 .DS_Store
 .env.local
 .env.development.local

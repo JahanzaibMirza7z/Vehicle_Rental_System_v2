@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaTools, FaCalendarAlt, FaMoneyBillWave, FaInfoCircle, FaCalendarPlus } from 'react-icons/fa';
+import { FaInfoCircle, FaCalendarPlus } from 'react-icons/fa';
+import API_BASE_URL from '../config/api';
 
 // Maintenance Scheduling Modal component
 const MaintenanceScheduleModal = ({ vehicle, isOpen, onClose, onSchedule, existingBookings, hasBookingConflict }) => {
@@ -25,7 +26,7 @@ const MaintenanceScheduleModal = ({ vehicle, isOpen, onClose, onSchedule, existi
   }, [isOpen, vehicle]);
 
   const handleInputChange = (e) => {
-    const { name, value, type } = e.target;
+    const { name, value } = e.target;
     
     // Handle cost field specially to validate numeric input
     if (name === 'cost') {
@@ -216,30 +217,8 @@ const MaintenanceScheduler = () => {
   // Sample data for dropdowns - same as VehicleMaintenanceTracker for consistency
   const brands = ["All Brands", "Toyota", "BMW", "Audi", "Mercedes", "Ford", "Honda","Tesla","KTM","Hyundai"]
   const types = ["All Types", "Sedan","Truck","Bike", "SUV", "Hatchback", "Convertible", "Hybrid"]
-  const colors = ["All Colors", "Black", "White", "Silver", "Blue", "Red", "Gray",'Orange']
-  const transmissions = ["All Transmissions", "Automatic", "Manual"]
   const [models, setModels] = useState(["All Models"]);
   
-  // Maintenance types
-  const maintenanceTypes = [
-    "Routine Check",
-    "Oil Change",
-    "Tire Replacement",
-    "Brake Service",
-    "Battery Replacement",
-    "Air Filter Replacement",
-    "Major Service",
-    "Repair",
-    "Other"
-  ];
-  
-  // Explanation of status determination
-  const statusExplanation = "Status will be automatically set based on the scheduled date:" +
-    "\n• Scheduled: If date is in the future" +
-    "\n• Ongoing: If date is today" + 
-    "\n• Completed: If date has passed" +
-    "\n• Only 'Cancelled' status can be manually changed";
-
   // State for loading
   const [isLoading, setIsLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
@@ -256,13 +235,61 @@ const MaintenanceScheduler = () => {
 
   // State for vehicles and modal
   const [vehicles, setVehicles] = useState([]);
-  const [hasSearched, setHasSearched] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [maintenanceDates, setMaintenanceDates] = useState({});
-  const [existingMaintenances, setExistingMaintenances] = useState([]);
   
   const navigate = useNavigate();
+
+  // Fetch scheduled maintenance dates for vehicles
+  const fetchMaintenanceDates = useCallback(async (vehicleIds) => {
+    try {
+      const dates = {};
+      
+      await Promise.all(vehicleIds.map(async (vehicleId) => {
+        const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}/maintenance`);
+        if (response.ok) {
+          const data = await response.json();
+          if (data.maintenance_records && data.maintenance_records.length > 0) {
+            // Get scheduled maintenance dates
+            const scheduledDates = data.maintenance_records
+              .filter(record => record.status === 'Scheduled')
+              .map(record => new Date(record.maintenance_date).toLocaleDateString());
+            
+            dates[vehicleId] = scheduledDates;
+          } else {
+            dates[vehicleId] = [];
+          }
+        }
+      }));
+      
+      setMaintenanceDates(dates);
+    } catch (error) {
+      console.error('Error fetching maintenance dates:', error);
+    }
+  }, []);
+
+  // Fetch all vehicles with maintenance status
+  const fetchVehicles = useCallback(async () => {
+    setIsLoading(true);
+    
+    try {
+      const response = await fetch(`${API_BASE_URL}/vehicles/maintenance`);
+      if (response.ok) {
+        const data = await response.json();
+        setVehicles(data);
+        
+        // Fetch maintenance dates for all vehicles
+        fetchMaintenanceDates(data.map(vehicle => vehicle.vehicle_id));
+      } else {
+        console.error('Failed to fetch vehicles');
+      }
+    } catch (error) {
+      console.error('Error fetching vehicles:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [fetchMaintenanceDates]);
 
   // Check if user is admin
   useEffect(() => {
@@ -273,7 +300,7 @@ const MaintenanceScheduler = () => {
     
     // Fetch all vehicles with maintenance status on load
     fetchVehicles();
-  }, [navigate]);
+  }, [navigate, fetchVehicles]);
 
   // Handle input changes
   const handleInputChange = (e) => {
@@ -306,7 +333,7 @@ const MaintenanceScheduler = () => {
     }
 
     try {
-      const response = await fetch(`http://localhost:3060/models/${brand}`);
+      const response = await fetch(`${API_BASE_URL}/models/${brand}`);
       const data = await response.json();
 
       if (data) {
@@ -317,62 +344,10 @@ const MaintenanceScheduler = () => {
     }
   };
 
-  // Fetch all vehicles with maintenance status
-  const fetchVehicles = async () => {
-    setIsLoading(true);
-    
-    try {
-      const response = await fetch('http://localhost:3060/vehicles/maintenance');
-      if (response.ok) {
-        const data = await response.json();
-        setVehicles(data);
-        setHasSearched(true);
-        
-        // Fetch maintenance dates for all vehicles
-        fetchMaintenanceDates(data.map(vehicle => vehicle.vehicle_id));
-      } else {
-        console.error('Failed to fetch vehicles');
-      }
-    } catch (error) {
-      console.error('Error fetching vehicles:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Fetch scheduled maintenance dates for vehicles
-  const fetchMaintenanceDates = async (vehicleIds) => {
-    try {
-      const dates = {};
-      
-      await Promise.all(vehicleIds.map(async (vehicleId) => {
-        const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}/maintenance`);
-        if (response.ok) {
-          const data = await response.json();
-          if (data.maintenance_records && data.maintenance_records.length > 0) {
-            // Get scheduled maintenance dates
-            const scheduledDates = data.maintenance_records
-              .filter(record => record.status === 'Scheduled')
-              .map(record => new Date(record.maintenance_date).toLocaleDateString());
-            
-            dates[vehicleId] = scheduledDates;
-          } else {
-            dates[vehicleId] = [];
-          }
-        }
-      }));
-      
-      setMaintenanceDates(dates);
-    } catch (error) {
-      console.error('Error fetching maintenance dates:', error);
-    }
-  };
-
   // Handle search form submission
   const handleSearch = async (e) => {
     e.preventDefault();
     setIsLoading(true);
-    setHasSearched(true);
 
     try {
       // Build query string from form data
@@ -387,7 +362,7 @@ const MaintenanceScheduler = () => {
 
       // Make API call with query parameters
       console.log("Search query params:", queryParams.toString());
-      const response = await fetch(`http://localhost:3060/vehicles/maintenance?${queryParams.toString()}`);
+      const response = await fetch(`${API_BASE_URL}/vehicles/maintenance?${queryParams.toString()}`);
       const data = await response.json();
       console.log(`Fetched ${data.length} vehicles`);
       setVehicles(data);
@@ -406,7 +381,7 @@ const MaintenanceScheduler = () => {
   // Fetch existing bookings for a vehicle
   const fetchExistingBookings = async (vehicleId) => {
     try {
-      const response = await fetch(`http://localhost:3060/rentals/vehicle/${vehicleId}`);
+      const response = await fetch(`${API_BASE_URL}/rentals/vehicle/${vehicleId}`);
       if (response.ok) {
         const data = await response.json();
         setExistingBookings(data);
@@ -444,7 +419,7 @@ const MaintenanceScheduler = () => {
     try {
       // Log the API URL and request body for debugging
       console.log('Scheduling maintenance with:', {
-        url: `http://localhost:3060/vehicles/${maintenanceData.vehicle_id}/schedule-maintenance`,
+        url: `${API_BASE_URL}/vehicles/${maintenanceData.vehicle_id}/schedule-maintenance`,
         body: {
           scheduled_date: maintenanceData.maintenance_date,
           description: maintenanceData.description,
@@ -453,7 +428,7 @@ const MaintenanceScheduler = () => {
       });
       
       // Make API request to schedule maintenance
-      const response = await fetch(`http://localhost:3060/vehicles/${maintenanceData.vehicle_id}/schedule-maintenance`, {
+      const response = await fetch(`${API_BASE_URL}/vehicles/${maintenanceData.vehicle_id}/schedule-maintenance`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -495,17 +470,6 @@ const MaintenanceScheduler = () => {
     }
   };
 
-  // Format date for display
-  const formatDate = (dateString) => {
-    if (!dateString) return 'N/A';
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { 
-      year: 'numeric', 
-      month: 'short', 
-      day: 'numeric' 
-    });
-  };
-
   // Show maintenance status
   const getMaintenanceStatus = (vehicle) => {
     const vehicleId = vehicle.vehicle_id;
@@ -531,28 +495,23 @@ const MaintenanceScheduler = () => {
     );
   };
 
-  // Fetch existing maintenance records for a vehicle
-  useEffect(() => {
-    if (selectedVehicle) {
-      fetchExistingMaintenances(selectedVehicle.vehicle_id);
-    } else {
-      setExistingMaintenances([]);
-    }
-  }, [selectedVehicle]);
-
-  const fetchExistingMaintenances = async (vehicleId) => {
+  const fetchExistingMaintenances = useCallback(async (vehicleId) => {
     try {
-      const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}/maintenance`);
-      if (response.ok) {
-        const data = await response.json();
-        setExistingMaintenances(data.maintenance_records || []);
-      } else {
+      const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}/maintenance`);
+      if (!response.ok) {
         console.error("Failed to fetch maintenance records");
       }
     } catch (error) {
       console.error("Error fetching maintenance records:", error);
     }
-  };
+  }, []);
+
+  // Fetch existing maintenance records for a vehicle
+  useEffect(() => {
+    if (selectedVehicle) {
+      fetchExistingMaintenances(selectedVehicle.vehicle_id);
+    }
+  }, [selectedVehicle, fetchExistingMaintenances]);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -711,20 +670,4 @@ const MaintenanceScheduler = () => {
   );
 };
 
-// Helper function to get badge color based on status
-const getStatusBadgeColor = (status) => {
-  switch (status) {
-    case "Scheduled":
-      return "bg-blue-100 text-blue-800";
-    case "Ongoing":
-      return "bg-yellow-100 text-yellow-800";
-    case "Completed":
-      return "bg-green-100 text-green-800";
-    case "Cancelled":
-      return "bg-gray-100 text-gray-800";
-    default:
-      return "bg-gray-100 text-gray-800";
-  }
-};
-
-export default MaintenanceScheduler; 
+export default MaintenanceScheduler;

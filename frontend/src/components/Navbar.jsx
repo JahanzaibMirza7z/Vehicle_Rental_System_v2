@@ -1,23 +1,12 @@
 "use client"
 
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { Menu } from "react-feather" // Using react-feather instead of lucide-react
-import { Link } from "react-router-dom"
+import React, { useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import { Menu } from "react-feather"; // Using react-feather instead of lucide-react
 
 const Navbar = () => {
   const navigate = useNavigate();
-  const location = useLocation();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [userName, setUserName] = useState('');
-
-  useEffect(() => {
-    // Get user name from localStorage when component mounts
-    const name = localStorage.getItem('userName');
-    if (name) {
-      setUserName(name);
-    }
-  }, []);
 
   const handleLogout = () => {
     // Clear all auth-related items from localStorage

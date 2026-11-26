@@ -2,11 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import BookingModal from './BookingModal';
 import { FaStar } from 'react-icons/fa';
+import API_BASE_URL from '../config/api';
 
 const CarDetailsCard = ({ car, autoOpenBooking = false }) => {
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [rating, setRating] = useState({ average: 0, count: 0 });
-  const [loading, setLoading] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
   const navigate = useNavigate();
 
@@ -20,8 +20,7 @@ const CarDetailsCard = ({ car, autoOpenBooking = false }) => {
     // Fetch the rating for this car
     const fetchRating = async () => {
       try {
-        setLoading(true);
-        const response = await fetch(`http://localhost:3060/vehicles/${car.vehicle_id}/rating`);
+        const response = await fetch(`${API_BASE_URL}/vehicles/${car.vehicle_id}/rating`);
         
         if (response.ok) {
           const data = await response.json();
@@ -32,8 +31,6 @@ const CarDetailsCard = ({ car, autoOpenBooking = false }) => {
         }
       } catch (err) {
         console.error('Error fetching vehicle rating:', err);
-      } finally {
-        setLoading(false);
       }
     };
     
@@ -68,7 +65,7 @@ const CarDetailsCard = ({ car, autoOpenBooking = false }) => {
 
   const handleBooking = async (bookingData) => {
     try {
-      const response = await fetch('http://localhost:3060/rentals', {
+      const response = await fetch(`${API_BASE_URL}/rentals`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

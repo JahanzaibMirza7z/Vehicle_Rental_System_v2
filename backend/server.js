@@ -1,12 +1,21 @@
+require('dotenv').config()
 const express = require('express')
 const app = express()
 const cors = require('cors')
 const pool = require('./database')
-const port = 3060
+const port = process.env.PORT || 3060
+
+const allowedOrigins = (
+  process.env.CORS_ORIGIN ||
+  'http://localhost:3060,http://localhost:3001,http://localhost:3000'
+)
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean)
 
 //middleware
 app.use(cors({
-  origin: ['http://localhost:3060', 'http://localhost:3001', 'http://localhost:3000'],
+  origin: allowedOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
@@ -36,58 +45,38 @@ const adminAuthMiddleware = (req, res, next) => {
   next();
 };
 
-//insert
-app.post('/test', async (req, res) => {
-  const { text } = req.body
-  const newTest = await pool.query('INSERT INTO test (text) VALUES ($1) RETURNING *', [text])
-  console.log(newTest)
-  res.json(newTest.rows[0])
-})
-
-//get all
-app.get('/test', async (req, res) => {
-  const allTests = await pool.query('SELECT * FROM test')
-  res.json(allTests.rows)
-})
-
-//get one
-app.get('/test/:id', async (req, res) => {
-  const { id } = req.params
-  const test = await pool.query('SELECT * FROM test WHERE id = $1', [id])
-  res.json(test.rows[0])
-})
-
-//update
-app.put('/test/:id', async (req, res) => {
-  const { id } = req.params
-  const { text } = req.body
-  const updatedTest = await pool.query('UPDATE test SET text = $1 WHERE id = $2 RETURNING *', [text, id])
-  res.json(updatedTest.rows[0])
-})
-
-//delete
-app.delete('/test/:id', async (req, res) => {
-  const { id } = req.params
-  const deletedTest = await pool.query('DELETE FROM test WHERE id = $1 RETURNING *', [id])
-  res.json(deletedTest.rows[0])
-})
-
 app.get('/', (req, res) => {
   res.send('Hello World')
 })
 
-app.listen(port, () => {
-  console.log(`Example app listening on port ${port}`)
+app.get('/health', async (req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.status(200).json({
+      status: 'ok',
+      database: 'connected',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    res.status(503).json({
+      status: 'error',
+      database: 'disconnected',
+      error: error.message,
+    });
+  }
 })
-
-
 
 //search page
 
 app.get('/models/:brand', async (req, res) => {
-  const { brand } = req.params
-  const searchResults = await pool.query('SELECT distinct model FROM vehicle WHERE brand = $1', [brand])
-  res.json(searchResults.rows)
+  try {
+    const { brand } = req.params;
+    const searchResults = await pool.query('SELECT distinct model FROM vehicle WHERE brand = $1', [brand]);
+    res.json(searchResults.rows);
+  } catch (error) {
+    console.error('Error in /models/:brand:', error);
+    res.status(500).json({ error: 'Failed to fetch models', details: error.message });
+  }
 })
 
 app.get('/search', async (req, res) => {
@@ -864,191 +853,6 @@ app.get('/analytics/revenue', async (req, res) => {
   }
 });
 
-// Check if a rental has been reviewed
-app.get('/reviews/check', async (req, res) => {
-  try {
-    const { rental_id } = req.query;
-    
-    // Validate required fields
-    if (!rental_id) {
-      return res.status(400).json({ error: 'Missing required fields' });
-    }
-    
-    // Check if review exists
-    const reviewCheck = await pool.query(
-      'SELECT * FROM review WHERE rental_id = $1',
-      [rental_id]
-    );
-    
-    res.json({ 
-      hasReviewed: reviewCheck.rows.length > 0
-    });
-  } catch (error) {
-    console.error('Error checking review status:', error);
-    res.status(500).json({ error: 'Failed to check review status', details: error.message });
-  }
-});
-// Get all vehicles with maintenance status
-// app.get('/vehicles/maintenance', async (req, res) => {
-//   try {
-//     let {brand, model, type, color, transmission, minPrice, maxPrice, maintenanceStatus} = req.query;
-
-//     // Set default price range
-//     minPrice = minPrice ? parseInt(minPrice) : 0;
-//     maxPrice = maxPrice ? parseInt(maxPrice) : 99999;
-
-//     const values = [];
-//     let whereClauses = ['v.price_per_day BETWEEN $1 AND $2'];
-//     values.push(minPrice, maxPrice);
-
-//     // Dynamically add filters if provided
-//     if (brand) {
-//       values.push(brand);
-//       whereClauses.push(`v.brand = $${values.length}`);
-//     }
-//     if (model) {
-//       values.push(model);
-//       whereClauses.push(`v.model = $${values.length}`);
-//     }
-//     if (type) {
-//       values.push(type);
-//       whereClauses.push(`v.type = $${values.length}`);
-//     }
-//     if (color) {
-//       values.push(color);
-//       whereClauses.push(`v.color = $${values.length}`);
-//     }
-//     if (transmission) {
-//       values.push(transmission);
-//       whereClauses.push(`v.transmission = $${values.length}`);
-//     }
-//     if (maintenanceStatus) {
-//       values.push(maintenanceStatus);
-//       whereClauses.push(`v.maintenance_status = $${values.length}`);
-//     }
-
-//     const query = `
-//       SELECT 
-//         v.*,
-//         COALESCE(v.maintenance_status::text, 'No Records') as maintenance_status_text,
-//         COALESCE(
-//           (SELECT m.description 
-//            FROM maintenance_record m 
-//            WHERE m.vehicle_id = v.vehicle_id 
-//            ORDER BY m.maintenance_date DESC 
-//            LIMIT 1), 
-//           'No maintenance records'
-//         ) as last_maintenance_description,
-//         (SELECT COUNT(*) FROM maintenance_record m WHERE m.vehicle_id = v.vehicle_id) as maintenance_count
-//       FROM vehicle v
-//       WHERE ${whereClauses.join(' AND ')}
-//       ORDER BY v.brand, v.model
-//     `;
-    
-//     console.log('Maintenance query:', query);
-//     const vehiclesResult = await pool.query(query, values);
-    
-//     res.json(vehiclesResult.rows);
-//   } catch (error) {
-//     console.error('Error in /vehicles/maintenance:', error);
-//     res.status(500).json({ error: 'Internal Server Error', details: error.message });
-//   }
-// });
-
-app.get('/vehicles/maintenance', async (req, res) => {
-  try {
-    let { brand, model, type, color, transmission } = req.query;
-
-    const values = [];
-    let whereClauses = [];
-
-    if (brand) {
-      values.push(brand);
-      whereClauses.push(`v.brand = $${values.length}`);
-    }
-    if (model) {
-      values.push(model);
-      whereClauses.push(`v.model = $${values.length}`);
-    }
-    if (type) {
-      values.push(type);
-      whereClauses.push(`v.type = $${values.length}`);
-    }
-    if (color) {
-      values.push(color);
-      whereClauses.push(`v.color = $${values.length}`);
-    }
-    if (transmission) {
-      values.push(transmission);
-      whereClauses.push(`v.transmission = $${values.length}`);
-    }
-
-    // Build WHERE clause if any filters were applied
-    const whereClause = whereClauses.length > 0 
-      ? `WHERE ${whereClauses.join(' AND ')}` 
-      : '';
-
-    const query = `
-      SELECT 
-        v.*,
-        COALESCE(
-          (SELECT m.description 
-           FROM maintenance_record m 
-           WHERE m.vehicle_id = v.vehicle_id 
-           ORDER BY m.maintenance_date DESC 
-           LIMIT 1), 
-          'No maintenance records'
-        ) as last_maintenance_description,
-        (SELECT COUNT(*) FROM maintenance_record m WHERE m.vehicle_id = v.vehicle_id) as maintenance_count
-      FROM vehicle v
-      ${whereClause}
-      ORDER BY v.brand, v.model
-    `;
-
-    console.log('Maintenance query:', query);
-    const vehiclesResult = await pool.query(query, values);
-
-    res.json(vehiclesResult.rows);
-  } catch (error) {
-    console.error('Error in /vehicles/maintenance:', error);
-    res.status(500).json({ error: 'Internal Server Error', details: error.message });
-  }
-});
-
-
-// Get maintenance history for a specific vehicle
-app.get('/vehicles/:vehicle_id/maintenance', async (req, res) => {
-  try {
-    const { vehicle_id } = req.params;
-    
-    // Get vehicle details
-    const vehicleQuery = `
-      SELECT * FROM vehicle WHERE vehicle_id = $1
-    `;
-    const vehicleResult = await pool.query(vehicleQuery, [vehicle_id]);
-    
-    if (vehicleResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Vehicle not found' });
-    }
-    
-    // Get maintenance records for the vehicle
-    const maintenanceQuery = `
-      SELECT * FROM maintenance_record 
-      WHERE vehicle_id = $1
-      ORDER BY maintenance_date DESC
-    `;
-    const maintenanceResult = await pool.query(maintenanceQuery, [vehicle_id]);
-    
-    res.json({
-      vehicle: vehicleResult.rows[0],
-      maintenance_records: maintenanceResult.rows
-    });
-  } catch (error) {
-    console.error('Error fetching vehicle maintenance:', error);
-    res.status(500).json({ error: 'Failed to fetch maintenance records', details: error.message });
-  }
-});
-
 // Add new maintenance record
 app.post('/maintenance', async (req, res) => {
   try {
@@ -1326,9 +1130,7 @@ const updateMaintenanceStatusBasedOnDate = (record) => {
   const maintenanceDate = new Date(record.maintenance_date);
   maintenanceDate.setHours(0, 0, 0, 0); // Reset time part for proper comparison
   
-  // Use actual current date for real-time status updates
-  // or use a fixed date for testing
-  const currentDate = new Date(2026, 3, 27); // 3 = April
+  const currentDate = new Date();
   currentDate.setHours(0, 0, 0, 0); // Reset time part for proper comparison
   
   let newStatus = record.status;
@@ -1346,12 +1148,9 @@ const updateMaintenanceStatusBasedOnDate = (record) => {
     newStatus = 'Completed';
   }
   
-  // Only update if status has changed
-  if (newStatus !== record.status) {
-    record.status = newStatus;
-  }
-  
-  return record;
+  return newStatus !== record.status
+    ? { ...record, status: newStatus }
+    : record;
 };
 
 
@@ -1717,6 +1516,8 @@ app.get('/vehicles/:vehicle_id/check-maintenance-conflicts', async (req, res) =>
 });
 
 // Daily maintenance status update scheduler
+let maintenanceIntervalId = null;
+
 const scheduleMaintenanceStatusUpdates = () => {
   console.log('Setting up daily maintenance status update scheduler...');
   
@@ -1727,7 +1528,7 @@ const scheduleMaintenanceStatusUpdates = () => {
   const dailyInterval = 24 * 60 * 60 * 1000;
   
   // Schedule regular updates
-  setInterval(() => {
+  maintenanceIntervalId = setInterval(() => {
     updateAllMaintenanceStatuses();
   }, dailyInterval);
   
@@ -1747,9 +1548,6 @@ const updateAllMaintenanceStatuses = async () => {
     console.error('Error executing maintenance status update procedure:', error);
   }
 };
-
-// Start the maintenance status update scheduler when the server starts
-scheduleMaintenanceStatusUpdates();
 
 // Get available popular vehicles (for customer suggestions)
 app.get('/analytics/available-popular-vehicles', async (req, res) => {
@@ -1988,4 +1786,37 @@ app.post('/vehicles', adminAuthMiddleware, async (req, res) => {
     res.status(500).json({ error: 'Failed to create vehicle', details: error.message });
   }
 });
+
+if (require.main === module) {
+  scheduleMaintenanceStatusUpdates();
+
+  const server = app.listen(port, () => {
+    console.log(`Example app listening on port ${port}`);
+  });
+
+  const gracefulShutdown = async (signal) => {
+    console.log(`Received ${signal}. Shutting down gracefully...`);
+    if (maintenanceIntervalId) {
+      clearInterval(maintenanceIntervalId);
+      maintenanceIntervalId = null;
+    }
+    server.close(async () => {
+      try {
+        await pool.end();
+      } catch (err) {
+        console.error('Error closing database pool:', err);
+      }
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+}
+
+module.exports = {
+  app,
+  adminAuthMiddleware,
+  updateMaintenanceStatusBasedOnDate,
+};
 

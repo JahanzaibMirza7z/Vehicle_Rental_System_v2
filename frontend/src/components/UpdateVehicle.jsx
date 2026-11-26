@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import API_BASE_URL from '../config/api';
 
 const UpdateVehicle = () => {
   const { vehicleId } = useParams();
@@ -14,23 +15,9 @@ const UpdateVehicle = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    // Check if user is admin
-    const isAuthenticated = localStorage.getItem('isAuthenticated') === 'true';
-    const userRole = localStorage.getItem('userRole');
-    
-    if (!isAuthenticated || userRole !== 'Admin') {
-      navigate('/login');
-      return;
-    }
-
-    // Fetch vehicle data
-    fetchVehicleData();
-  }, [vehicleId, navigate]);
-
-  const fetchVehicleData = async () => {
+  const fetchVehicleData = useCallback(async () => {
     try {
-      const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}`, {
+      const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}`, {
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${localStorage.getItem('userRole')}`
@@ -52,7 +39,21 @@ const UpdateVehicle = () => {
       setError('Error loading vehicle data');
       setLoading(false);
     }
-  };
+  }, [vehicleId]);
+
+  useEffect(() => {
+    // Check if user is admin
+    const isAuthenticated = localStorage.getItem('isAuthenticated') === 'true';
+    const userRole = localStorage.getItem('userRole');
+    
+    if (!isAuthenticated || userRole !== 'Admin') {
+      navigate('/login');
+      return;
+    }
+
+    // Fetch vehicle data
+    fetchVehicleData();
+  }, [vehicleId, navigate, fetchVehicleData]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -69,7 +70,7 @@ const UpdateVehicle = () => {
         ...formData,
         admin_id: localStorage.getItem('adminId') // Include admin_id in the submitted data
       };
-      const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}`, {
+      const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -96,7 +97,7 @@ const UpdateVehicle = () => {
 
     try {
       const id = localStorage.getItem('adminId');
-      const response = await fetch(`http://localhost:3060/vehicles/${vehicleId}`, {
+      const response = await fetch(`${API_BASE_URL}/vehicles/${vehicleId}`, {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',
