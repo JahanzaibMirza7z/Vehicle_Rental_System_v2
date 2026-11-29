@@ -12,7 +12,7 @@ on:
 
 jobs:
   backend-ci:
-    name: Backend CI (Validate & Test)
+    name: Backend CI (Validate & Unit Test)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -34,7 +34,7 @@ jobs:
       - name: Validate backend syntax
         run: npm run validate
 
-      - name: Run backend tests with coverage
+      - name: Run backend unit tests with coverage
         run: npm run test:ci
 
       - name: Upload backend coverage report
@@ -43,6 +43,61 @@ jobs:
           name: backend-coverage
           path: backend/coverage/lcov.info
           if-no-files-found: error
+
+  backend-integration-ci:
+    name: Backend DB Integration CI (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: Vehicle_Rental_System
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d Vehicle_Rental_System"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install PostgreSQL client & seed database
+        env:
+          PGPASSWORD: ci_postgres_password
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/createAllTables.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/create_vehicle_availability_trigger.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/update_maintenance_status.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/insertSampleData.sql
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run backend PostgreSQL integration tests
+        working-directory: backend
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: Vehicle_Rental_System
+          DB_USER: postgres
+          DB_PASSWORD: ci_postgres_password
+          PORT: 3060
+        run: npm run test:integration
 
   frontend-ci:
     name: Frontend CI (Test & Production Build)
@@ -81,6 +136,115 @@ jobs:
           name: frontend-coverage
           path: frontend/coverage/lcov.info
           if-no-files-found: error
+
+  e2e-functional-ci:
+    name: End-to-End Functional CI (Playwright)
+    needs: [backend-ci, frontend-ci]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: Vehicle_Rental_System
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d Vehicle_Rental_System"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install PostgreSQL client & seed database
+        env:
+          PGPASSWORD: ci_postgres_password
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/createAllTables.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/create_vehicle_availability_trigger.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/update_maintenance_status.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/insertSampleData.sql
+
+      - name: Install backend & frontend dependencies
+        run: |
+          cd backend && npm ci
+          cd ../frontend && npm ci --legacy-peer-deps
+
+      - name: Build frontend for E2E
+        working-directory: frontend
+        env:
+          CI: 'true'
+          REACT_APP_API_URL: http://localhost:3060
+        run: npm run build
+
+      - name: Install Playwright & Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Start servers and run Playwright E2E suite
+        run: |
+          set -e
+          DB_HOST=localhost DB_PORT=5432 DB_NAME=Vehicle_Rental_System DB_USER=postgres DB_PASSWORD=ci_postgres_password PORT=3060 CORS_ORIGIN=http://localhost:3000 node backend/server.js > /tmp/backend.log 2>&1 &
+          BACKEND_PID=$!
+          npx --yes serve -s frontend/build -l 3000 > /tmp/frontend.log 2>&1 &
+          FRONTEND_PID=$!
+          trap 'kill $BACKEND_PID $FRONTEND_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3060/health >/dev/null && curl -sf http://localhost:3000 >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+
+          curl -sf http://localhost:3060/health
+          cd e2e
+          BASE_URL=http://localhost:3000 CI=true npm run test:ci || { cat /tmp/backend.log; cat /tmp/frontend.log; exit 1; }
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 7
+
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Audit backend production dependencies
+        working-directory: backend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit frontend production dependencies
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
 
   sonarcloud:
     name: Static Code Analysis (SonarCloud)
