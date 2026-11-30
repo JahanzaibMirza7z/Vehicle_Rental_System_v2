@@ -309,6 +309,9 @@ test.describe('Booking Flow', () => {
       // Get the booking card container
       const bookingCard = awaitingApprovalBooking.locator('..').locator('..').locator('..');
       
+      // Get vehicle name from the booking card before rejecting mutates status badge
+      const vehicleNameInBooking = await bookingCard.locator('h2').textContent();
+      
       // Handle dialogs (confirm for rejection, alert for success)
       page.on('dialog', async dialog => {
         // Accept both confirm and alert dialogs
@@ -327,9 +330,6 @@ test.describe('Booking Flow', () => {
       
       // Wait for page to refresh and status to update
       await page.waitForTimeout(2000);
-      
-      // Get vehicle name from the booking card before reloading
-      const vehicleNameInBooking = await bookingCard.locator('h2').textContent();
       
       // Refresh the page to see updated status
       await page.reload();
@@ -392,6 +392,9 @@ test.describe('Booking Flow', () => {
       // Get the booking card container
       const bookingCard = awaitingApprovalBooking.locator('..').locator('..').locator('..');
       
+      // Get vehicle name from the booking card before approving mutates status badge
+      const vehicleNameInBooking = await bookingCard.locator('h2').textContent();
+      
       // Handle alert dialog that appears after approval
       page.on('dialog', async dialog => {
         await dialog.accept();
@@ -406,9 +409,6 @@ test.describe('Booking Flow', () => {
       
       // Wait for alert to be handled and status to update
       await page.waitForTimeout(2000);
-      
-      // Get vehicle name from the booking card before reloading
-      const vehicleNameInBooking = await bookingCard.locator('h2').textContent();
       
       // Refresh the page to see updated status
       await page.reload();

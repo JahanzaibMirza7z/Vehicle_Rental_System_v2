@@ -101,7 +101,7 @@ test.describe("Vehicle Management", () => {
     await expect(page.locator(`p:has-text('${plate}')`)).toContainText(plate);
     
     // Find the vehicle card and click Edit
-    const vehicleCard = page.locator(`h3:has-text("BMW TestDelete")`).locator("..").locator("..");
+    const vehicleCard = page.locator(`p:has-text('${plate}')`).locator("..").locator("..");
     await vehicleCard.locator('a:has-text("Edit")').click();
     
     await page.waitForSelector('h2:text("Update Vehicle")');

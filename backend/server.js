@@ -1699,7 +1699,7 @@ app.delete('/vehicles/:vehicle_id', async (req, res) => {
     const scheduledMaintenance = await pool.query(
       `SELECT * FROM maintenance_record 
        WHERE vehicle_id = $1 
-       AND status IN ('Scheduled', 'In Progress')`,
+       AND status IN ('Scheduled', 'Ongoing')`,
       [vehicle_id]
     );
 
