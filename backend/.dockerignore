@@ -1,0 +1,12 @@
+node_modules
+coverage
+__tests__
+jest.config.js
+jest.integration.config.js
+nodemon.json
+.env
+.env.*
+*.log
+.git
+Dockerfile
+.dockerignore
