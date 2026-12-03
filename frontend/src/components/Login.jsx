@@ -86,7 +86,7 @@ const Login = () => {
               Login
             </h2>
             <p className="mt-2 text-center text-sm text-gray-600">
-              demo for blue green
+              saqim gali
             </p>
           </div>
 
