@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 //import AdminNavbar from './AdminNavbar';
 import { FaTools, FaClipboardList, FaCalendarCheck, FaExclamationTriangle, FaMoneyBillWave, FaCalendarAlt, FaInfoCircle } from 'react-icons/fa';
+import API_BASE_URL from '../config/api';
 
 // MaintenanceStatusEditor component for updating status
 const MaintenanceStatusEditor = ({ maintenanceId, currentStatus, onStatusUpdated }) => {
@@ -11,7 +12,7 @@ const MaintenanceStatusEditor = ({ maintenanceId, currentStatus, onStatusUpdated
   const updateStatus = async () => {
     setIsUpdating(true);
     try {
-      const res = await fetch(`http://localhost:3060/maintenance/${maintenanceId}/status`, {
+      const res = await fetch(`${API_BASE_URL}/maintenance/${maintenanceId}/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'Cancelled' }),
@@ -91,15 +92,6 @@ const VehicleMaintenanceTracker = () => {
   const types = ["All Types", "Sedan","Truck","Bike", "SUV", "Hatchback", "Convertible", "Hybrid"]
   const [models, setModels] = useState(["All Models"]);
 
-  const maintenanceStatuses = [
-    "All Statuses", 
-    "Completed", 
-    "Ongoing", 
-    "Scheduled", 
-    "Cancelled",
-    "Good Condition"
-  ];
-
   // State for loading
   const [isLoading, setIsLoading] = useState(false);
   //const [isUpdating, setIsUpdating] = useState(false);
@@ -116,12 +108,117 @@ const VehicleMaintenanceTracker = () => {
     maintenanceStatus: "All Statuses"
   });
 
-  // State for vehicles and their maintenance records
-  const [vehicles, setVehicles] = useState([]);
+  // State for maintenance records
   const [maintenanceRecords, setMaintenanceRecords] = useState([]);
-  const [hasSearched, setHasSearched] = useState(false);
   
   const navigate = useNavigate();
+
+  // Fetch maintenance records for all vehicles or filtered vehicles
+  const fetchMaintenanceRecords = useCallback(async (vehicleIds, loadedVehicles = []) => {
+    setIsLoading(true);
+    
+    try {
+      let allRecords = [];
+      
+      // Directly fetch all maintenance records if no specific vehicle IDs
+      if (!vehicleIds || vehicleIds.length === 0) {
+        const response = await fetch(`${API_BASE_URL}/maintenance/all`);
+        if (response.ok) {
+          const data = await response.json();
+          // Add vehicle information to each maintenance record
+          for (const record of data) {
+            // Fetch vehicle info for this record
+            try {
+              const vehicleResponse = await fetch(`${API_BASE_URL}/vehicles/${record.vehicle_id}`);
+              if (vehicleResponse.ok) {
+                const vehicleData = await vehicleResponse.json();
+                allRecords.push({
+                  ...record,
+                  brand: vehicleData.brand,
+                  model: vehicleData.model,
+                  type: vehicleData.type,
+                  color: vehicleData.color,
+                  year: vehicleData.year,
+                  vehicle_no_plate: vehicleData.vehicle_no_plate,
+                  price_per_day: vehicleData.price_per_day,
+                  image_path: vehicleData.image_path,
+                  transmission: vehicleData.transmission
+                });
+              }
+            } catch (vehicleError) {
+              console.error(`Error fetching vehicle ${record.vehicle_id}:`, vehicleError);
+            }
+          }
+        }
+      } else {
+        // Get maintenance records for specific vehicles
+        const promises = vehicleIds.map(vehicleId => 
+          fetch(`${API_BASE_URL}/vehicles/${vehicleId}/maintenance`)
+            .then(res => res.json())
+            .catch(error => {
+              console.error(`Error fetching maintenance for vehicle ${vehicleId}:`, error);
+              return { maintenance_records: [] };
+            })
+        );
+        
+        const results = await Promise.all(promises);
+        
+        // Combine all maintenance records with vehicle info
+        results.forEach((result, index) => {
+          if (result.maintenance_records && result.maintenance_records.length > 0) {
+            const vehicleId = vehicleIds[index];
+            const vehicle = loadedVehicles.find(v => v.vehicle_id === vehicleId) || {};
+            
+            const recordsWithVehicleInfo = result.maintenance_records.map(record => ({
+              ...record,
+              brand: result.vehicle?.brand || vehicle.brand,
+              model: result.vehicle?.model || vehicle.model,
+              type: result.vehicle?.type || vehicle.type,
+              color: result.vehicle?.color || vehicle.color,
+              year: result.vehicle?.year || vehicle.year,
+              vehicle_no_plate: result.vehicle?.vehicle_no_plate || vehicle.vehicle_no_plate,
+              price_per_day: result.vehicle?.price_per_day || vehicle.price_per_day,
+              image_path: result.vehicle?.image_path || vehicle.image_path,
+              transmission: result.vehicle?.transmission || vehicle.transmission
+            }));
+            
+            allRecords = [...allRecords, ...recordsWithVehicleInfo];
+          }
+        });
+      }
+      
+      console.log(`Fetched ${allRecords.length} maintenance records`);
+      setMaintenanceRecords(allRecords);
+    } catch (error) {
+      console.error('Error fetching maintenance records:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  // Fetch all vehicles with maintenance status
+  const fetchVehicles = useCallback(async () => {
+    setIsLoading(true);
+    
+    try {
+      const response = await fetch(`${API_BASE_URL}/vehicles/maintenance`);
+      if (response.ok) {
+        const data = await response.json();
+        
+        // After vehicles are loaded, fetch their maintenance records
+        if (data.length > 0) {
+          const vehicleIds = data.map(vehicle => vehicle.vehicle_id);
+          fetchMaintenanceRecords(vehicleIds, data);
+        }
+      } else {
+        console.error('Failed to fetch vehicles');
+      }
+    } catch (error) {
+      console.error('Error fetching vehicles:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [fetchMaintenanceRecords]);
 
   // Check if user is admin
   useEffect(() => {
@@ -132,7 +229,7 @@ const VehicleMaintenanceTracker = () => {
     
     // Fetch all vehicles with maintenance status on load
     fetchVehicles();
-  }, [navigate]);
+  }, [navigate, fetchVehicles]);
 
   // Handle input changes
   const handleInputChange = (e) => {
@@ -165,7 +262,7 @@ const VehicleMaintenanceTracker = () => {
     }
 
     try {
-      const response = await fetch(`http://localhost:3060/models/${brand}`);
+      const response = await fetch(`${API_BASE_URL}/models/${brand}`);
       const data = await response.json();
 
       if (data) {
@@ -176,126 +273,10 @@ const VehicleMaintenanceTracker = () => {
     }
   };
 
-  // Fetch all vehicles with maintenance status
-  const fetchVehicles = async () => {
-    setIsLoading(true);
-    
-    try {
-      const response = await fetch('http://localhost:3060/vehicles/maintenance');
-      if (response.ok) {
-        const data = await response.json();
-        setVehicles(data);
-        setHasSearched(true);
-        
-        // After vehicles are loaded, fetch their maintenance records
-        if (data.length > 0) {
-          const vehicleIds = data.map(vehicle => vehicle.vehicle_id);
-          fetchMaintenanceRecords(vehicleIds);
-        }
-      } else {
-        console.error('Failed to fetch vehicles');
-      }
-    } catch (error) {
-      console.error('Error fetching vehicles:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Fetch maintenance records for all vehicles or filtered vehicles
-  const fetchMaintenanceRecords = async (vehicleIds) => {
-    setIsLoading(true);
-    
-    try {
-      let allRecords = [];
-      
-      // Directly fetch all maintenance records if no specific vehicle IDs
-      if (!vehicleIds || vehicleIds.length === 0) {
-        const response = await fetch('http://localhost:3060/maintenance/all');
-        if (response.ok) {
-          const data = await response.json();
-          // Add vehicle information to each maintenance record
-          for (const record of data) {
-            // Fetch vehicle info for this record
-            try {
-              const vehicleResponse = await fetch(`http://localhost:3060/vehicles/${record.vehicle_id}`);
-              if (vehicleResponse.ok) {
-                const vehicleData = await vehicleResponse.json();
-                allRecords.push({
-                  ...record,
-                  brand: vehicleData.brand,
-                  model: vehicleData.model,
-                  type: vehicleData.type,
-                  color: vehicleData.color,
-                  year: vehicleData.year,
-                  vehicle_no_plate: vehicleData.vehicle_no_plate,
-                  price_per_day: vehicleData.price_per_day,
-                  image_path: vehicleData.image_path,
-                  transmission: vehicleData.transmission
-                });
-              }
-            } catch (vehicleError) {
-              console.error(`Error fetching vehicle ${record.vehicle_id}:`, vehicleError);
-            }
-          }
-        }
-      } else {
-        // Get maintenance records for specific vehicles
-        const promises = vehicleIds.map(vehicleId => 
-          fetch(`http://localhost:3060/vehicles/${vehicleId}/maintenance`)
-            .then(res => res.json())
-            .catch(error => {
-              console.error(`Error fetching maintenance for vehicle ${vehicleId}:`, error);
-              return { maintenance_records: [] };
-            })
-        );
-        
-        const results = await Promise.all(promises);
-        
-        // Combine all maintenance records with vehicle info
-        results.forEach((result, index) => {
-          if (result.maintenance_records && result.maintenance_records.length > 0) {
-            const vehicleId = vehicleIds[index];
-            const vehicle = vehicles.find(v => v.vehicle_id === vehicleId) || {};
-            
-            const recordsWithVehicleInfo = result.maintenance_records.map(record => ({
-              ...record,
-              brand: result.vehicle?.brand || vehicle.brand,
-              model: result.vehicle?.model || vehicle.model,
-              type: result.vehicle?.type || vehicle.type,
-              color: result.vehicle?.color || vehicle.color,
-              year: result.vehicle?.year || vehicle.year,
-              vehicle_no_plate: result.vehicle?.vehicle_no_plate || vehicle.vehicle_no_plate,
-              price_per_day: result.vehicle?.price_per_day || vehicle.price_per_day,
-              image_path: result.vehicle?.image_path || vehicle.image_path,
-              transmission: result.vehicle?.transmission || vehicle.transmission
-            }));
-            
-            allRecords = [...allRecords, ...recordsWithVehicleInfo];
-          }
-        });
-      }
-      
-      console.log(`Fetched ${allRecords.length} maintenance records`);
-      setMaintenanceRecords(allRecords);
-    } catch (error) {
-      console.error('Error fetching maintenance records:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Fetch maintenance statistics
-  const fetchMaintenanceStats = async () => {
-    // This function is no longer needed, but keeping empty implementation
-    // to avoid having to update all references
-  };
-
   // Handle search form submission
   const handleSearch = async (e) => {
     e.preventDefault();
     setIsLoading(true);
-    setHasSearched(true);
 
     try {
       // Build query string from form data
@@ -312,15 +293,14 @@ const VehicleMaintenanceTracker = () => {
 
       // Make API call with query parameters
       console.log("Search query params:", queryParams.toString());
-      const response = await fetch(`http://localhost:3060/vehicles/maintenance?${queryParams.toString()}`);
+      const response = await fetch(`${API_BASE_URL}/vehicles/maintenance?${queryParams.toString()}`);
       const data = await response.json();
       console.log(`Fetched ${data.length} vehicles`);
-      setVehicles(data);
       
       // Get maintenance records for the filtered vehicles
       if (data.length > 0) {
         const vehicleIds = data.map(vehicle => vehicle.vehicle_id);
-        fetchMaintenanceRecords(vehicleIds);
+        fetchMaintenanceRecords(vehicleIds, data);
       } else {
         setMaintenanceRecords([]);
       }
@@ -329,11 +309,6 @@ const VehicleMaintenanceTracker = () => {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  // Handle add maintenance record
-  const handleAddMaintenance = (vehicleId) => {
-    navigate(`/admin/add-maintenance/${vehicleId}`);
   };
 
   // Handle status update callback from MaintenanceStatusEditor
@@ -429,8 +404,6 @@ const VehicleMaintenanceTracker = () => {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <temp1 />
-      
       <div className="container mx-auto px-4 py-8">
         <h1 className="text-2xl font-bold mb-6">Vehicle Maintenance Records</h1>
         
@@ -518,7 +491,6 @@ const VehicleMaintenanceTracker = () => {
           </div>
         )}
 
-        Maintenance Records Display
         <div className="bg-white rounded-lg shadow-md overflow-hidden mb-8">
           <div className="p-6 border-b border-gray-200">
             <h2 className="text-lg font-semibold">Maintenance Records</h2>

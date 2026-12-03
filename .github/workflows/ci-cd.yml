@@ -1,0 +1,556 @@
+name: Vehicle Rental System CI/CD
+
+on:
+  push:
+    branches:
+      - main
+      - feature/ci-pipeline
+      - feature/cd-pipeline
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  backend-ci:
+    name: Backend CI (Validate & Unit Test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Validate backend syntax
+        run: npm run validate
+
+      - name: Run backend unit tests with coverage
+        run: npm run test:ci
+
+      - name: Upload backend coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage/lcov.info
+          if-no-files-found: error
+
+  backend-integration-ci:
+    name: Backend DB Integration CI (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: Vehicle_Rental_System
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d Vehicle_Rental_System"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install PostgreSQL client & seed database
+        env:
+          PGPASSWORD: ci_postgres_password
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/createAllTables.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/create_vehicle_availability_trigger.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/update_maintenance_status.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/insertSampleData.sql
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run backend PostgreSQL integration tests
+        working-directory: backend
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: Vehicle_Rental_System
+          DB_USER: postgres
+          DB_PASSWORD: ci_postgres_password
+          PORT: 3060
+        run: npm run test:integration
+
+  frontend-ci:
+    name: Frontend CI (Test & Production Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend tests with coverage
+        env:
+          CI: 'true'
+        run: npm run test:ci
+
+      - name: Build frontend production bundle
+        env:
+          CI: 'true'
+          REACT_APP_API_URL: /api
+        run: npm run build
+
+      - name: Upload frontend coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/lcov.info
+          if-no-files-found: error
+
+  e2e-functional-ci:
+    name: End-to-End Functional CI (Playwright)
+    needs: [backend-ci, frontend-ci]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: Vehicle_Rental_System
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d Vehicle_Rental_System"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install PostgreSQL client & seed database
+        env:
+          PGPASSWORD: ci_postgres_password
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/createAllTables.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/create_vehicle_availability_trigger.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/update_maintenance_status.sql
+          psql -h localhost -U postgres -d Vehicle_Rental_System -v ON_ERROR_STOP=1 -f database/insertSampleData.sql
+
+      - name: Install backend & frontend dependencies
+        run: |
+          cd backend && npm ci
+          cd ../frontend && npm ci --legacy-peer-deps
+
+      - name: Build frontend for E2E
+        working-directory: frontend
+        env:
+          CI: 'true'
+          REACT_APP_API_URL: http://localhost:3060
+        run: npm run build
+
+      - name: Install Playwright & Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Start servers and run Playwright E2E suite
+        run: |
+          set -e
+          DB_HOST=localhost DB_PORT=5432 DB_NAME=Vehicle_Rental_System DB_USER=postgres DB_PASSWORD=ci_postgres_password PORT=3060 CORS_ORIGIN=http://localhost:3000 node backend/server.js > /tmp/backend.log 2>&1 &
+          BACKEND_PID=$!
+          npx --yes serve -s frontend/build -l 3000 > /tmp/frontend.log 2>&1 &
+          FRONTEND_PID=$!
+          trap 'kill $BACKEND_PID $FRONTEND_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3060/health >/dev/null && curl -sf http://localhost:3000 >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+
+          curl -sf http://localhost:3060/health
+          cd e2e
+          BASE_URL=http://localhost:3000 CI=true npm run test:ci || { cat /tmp/backend.log; cat /tmp/frontend.log; exit 1; }
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 7
+
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Audit backend production dependencies
+        working-directory: backend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit frontend production dependencies
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+  sonarcloud:
+    name: Static Code Analysis (SonarCloud)
+    needs: [backend-ci, frontend-ci]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download backend coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage
+
+      - name: Download frontend coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-coverage
+          path: frontend/coverage
+
+      - name: Normalize LCOV source paths for repo root
+        run: |
+          sed -i 's|^SF:|SF:backend/|' backend/coverage/lcov.info
+          sed -i 's|^SF:|SF:frontend/|' frontend/coverage/lcov.info
+
+      - name: SonarCloud activation notice (skipped when SONAR_TOKEN is not set)
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        if: env.SONAR_TOKEN == ''
+        run: |
+          echo "::notice::SONAR_TOKEN secret is not configured yet. Update sonar-project.properties and add SONAR_TOKEN in GitHub Repository Secrets to activate SonarCloud Quality Gate checks."
+
+      - name: Run SonarCloud scan & Quality Gate
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        if: env.SONAR_TOKEN != ''
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+
+  docker-build-push:
+    name: Docker Build, Smoke Test & Push
+    needs: [sonarcloud, backend-integration-ci, e2e-functional-ci]
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.short_sha }}
+      images_pushed: ${{ steps.docker_check.outputs.can_push }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Compute short SHA image tag
+        id: meta
+        run: echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Check Docker Hub credentials and target tags
+        id: docker_check
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && { [ "$EVENT_NAME" = "push" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; } && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "can_push=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "backend_tags<<EOF"
+              echo "${DOCKERHUB_USERNAME}/vehicle-rental-backend:${SHORT_SHA}"
+              echo "${DOCKERHUB_USERNAME}/vehicle-rental-backend:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "frontend_tags<<EOF"
+              echo "${DOCKERHUB_USERNAME}/vehicle-rental-frontend:${SHORT_SHA}"
+              echo "${DOCKERHUB_USERNAME}/vehicle-rental-frontend:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "can_push=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "backend_tags<<EOF"
+              echo "local/vehicle-rental-backend:${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "frontend_tags<<EOF"
+              echo "local/vehicle-rental-frontend:${SHORT_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::notice::Dry-run mode on ${GITHUB_REF} (${EVENT_NAME}): Docker images will be built and smoke-tested without pushing to Docker Hub."
+            else
+              echo "::notice::DOCKERHUB_USERNAME or DOCKERHUB_TOKEN secret is not configured yet. Running Docker build dry-run and Compose smoke test without pushing."
+            fi
+          fi
+
+      - name: Log in to Docker Hub
+        if: steps.docker_check.outputs.can_push == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push Backend image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.docker_check.outputs.can_push == 'true' }}
+          tags: ${{ steps.docker_check.outputs.backend_tags }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build and push Frontend image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            REACT_APP_API_URL=/api
+          push: ${{ steps.docker_check.outputs.can_push == 'true' }}
+          tags: ${{ steps.docker_check.outputs.frontend_tags }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Run full-stack Docker Compose smoke & restart persistence test
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              echo "=== Docker Compose status ==="
+              docker compose ps || true
+              echo "=== Docker Compose logs ==="
+              docker compose logs --tail=80 || true
+            fi
+            docker compose down -v --remove-orphans || true
+            rm -f .env
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          docker compose up -d --build
+
+          healthy=false
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1/nginx-health >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1/api/health | grep -q '"database":"connected"' \
+              && curl -fsS http://127.0.0.1/api/search | grep -q 'Camry' \
+              && curl -fsS -o /dev/null http://127.0.0.1/; then
+              healthy=true
+              break
+            fi
+            sleep 3
+          done
+
+          if [ "$healthy" != "true" ]; then
+            echo "ERROR: Full-stack Compose smoke check failed within 90s."
+            exit 1
+          fi
+
+          echo "Initial Compose stack check passed. Testing container restart persistence..."
+          docker compose restart
+
+          restarted=false
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1/api/health | grep -q '"database":"connected"' \
+              && curl -fsS http://127.0.0.1/api/search | grep -q 'Camry' \
+              && curl -fsS -o /dev/null http://127.0.0.1/; then
+              restarted=true
+              break
+            fi
+            sleep 3
+          done
+
+          if [ "$restarted" != "true" ]; then
+            echo "ERROR: Compose stack did not recover cleanly after restart."
+            exit 1
+          fi
+
+          echo "Full-stack Docker Compose smoke & restart persistence checks passed."
+
+  deploy-ec2:
+    name: Deploy to AWS EC2
+    needs: [docker-build-push]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check EC2 deployment prerequisites
+        id: deploy_check
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGES_PUSHED: ${{ needs.docker-build-push.outputs.images_pushed }}
+        run: |
+          if [ "$IMAGES_PUSHED" = "true" ] && [ -n "$EC2_HOST" ] && [ -n "$EC2_USER" ] && [ -n "$EC2_SSH_KEY" ] && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "can_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::EC2 deployment skipped (requires main branch image push plus EC2_HOST, EC2_USER, EC2_SSH_KEY, DOCKERHUB_USERNAME, and DOCKERHUB_TOKEN secrets)."
+          fi
+
+      - name: Copy production Compose and SQL init scripts to EC2
+        if: steps.deploy_check.outputs.can_deploy == 'true'
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_PORT || 22 }}
+          source: "docker-compose.prod.yml,database/*.sql"
+          target: "/opt/vehicle-rental"
+          overwrite: true
+
+      - name: Deploy new image tag with health check and auto-rollback
+        if: steps.deploy_check.outputs.can_deploy == 'true'
+        uses: appleboy/ssh-action@v1
+        env:
+          NEW_TAG: ${{ needs.docker-build-push.outputs.image_tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_PORT || 22 }}
+          envs: NEW_TAG,DOCKERHUB_USERNAME,DOCKERHUB_TOKEN
+          script: |
+            set -euo pipefail
+            cd /opt/vehicle-rental
+
+            if [ ! -f .env ]; then
+              echo "ERROR: /opt/vehicle-rental/.env not found. Run scripts/ec2-setup.sh on the EC2 instance first."
+              exit 1
+            fi
+
+            PREVIOUS_TAG=$(grep -E '^IMAGE_TAG=' .env | tail -n 1 | cut -d'=' -f2- || true)
+
+            update_env_var() {
+              key="$1"
+              val="$2"
+              if grep -qE "^${key}=" .env; then
+                sed -i "s|^${key}=.*|${key}=${val}|" .env
+              else
+                printf '%s=%s\n' "$key" "$val" >> .env
+              fi
+            }
+
+            update_env_var "DOCKERHUB_USERNAME" "$DOCKERHUB_USERNAME"
+            update_env_var "IMAGE_TAG" "$NEW_TAG"
+
+            trap 'docker logout >/dev/null 2>&1 || true' EXIT
+            printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+
+            healthy=false
+            for i in $(seq 1 12); do
+              if curl -fsS http://127.0.0.1/api/health | grep -q '"database":"connected"' \
+                && curl -fsS -o /dev/null http://127.0.0.1/ \
+                && curl -fsS -o /dev/null http://127.0.0.1/api/search; then
+                healthy=true
+                break
+              fi
+              sleep 5
+            done
+
+            if [ "$healthy" != "true" ]; then
+              echo "ERROR: Health verification failed after 60s. Dumping container status and logs..."
+              docker compose -f docker-compose.prod.yml ps || true
+              docker compose -f docker-compose.prod.yml logs --tail=100 || true
+
+              if [ -n "$PREVIOUS_TAG" ] && [ "$PREVIOUS_TAG" != "latest" ] && [ "$PREVIOUS_TAG" != "$NEW_TAG" ]; then
+                echo "Rolling back to previous image tag: $PREVIOUS_TAG"
+                update_env_var "IMAGE_TAG" "$PREVIOUS_TAG"
+                docker compose -f docker-compose.prod.yml pull
+                docker compose -f docker-compose.prod.yml up -d --remove-orphans
+              else
+                echo "No prior immutable SHA tag available for rollback (previous tag: '${PREVIOUS_TAG:-none}')."
+              fi
+              exit 1
+            fi
+
+            docker image prune -f
+            echo "Deployment succeeded on tag ${NEW_TAG}."

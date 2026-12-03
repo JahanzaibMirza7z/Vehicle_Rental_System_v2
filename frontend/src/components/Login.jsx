@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import AuthNavbar from './AuthNavbar';
+import API_BASE_URL from '../config/api';
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -8,7 +9,6 @@ const Login = () => {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [loading, setLoading] = useState(false);
-  const [debugInfo, setDebugInfo] = useState('');
   
   const navigate = useNavigate();
   const location = useLocation();
@@ -24,13 +24,10 @@ const Login = () => {
     e.preventDefault();
     setError('');
     setSuccessMessage('');
-    setDebugInfo('');
     setLoading(true);
     
     try {
-      setDebugInfo();
-      
-      const response = await fetch('http://localhost:3060/login', {
+      const response = await fetch(`${API_BASE_URL}/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -38,17 +35,11 @@ const Login = () => {
         body: JSON.stringify({ email, password }),
       });
       
-      setDebugInfo(prev => prev + '\nConnection successful! Received response from server.');
-      
       const data = await response.json();
-      
-      setDebugInfo(prev => prev + '\nParsed response data successfully.');
       
       if (!response.ok) {
         throw new Error(data.error || 'Login failed');
       }
-      
-      setDebugInfo(prev => prev + '\nLogin successful, storing user data...');
       
       // Store user data in localStorage
       localStorage.setItem('userId', data.user_id);
@@ -78,7 +69,6 @@ const Login = () => {
       if (err.name === 'TypeError' && err.message.includes('Failed to fetch')) {
         setError('Failed to fetch');
       } else {
-        setDebugInfo(prev => prev + `\nERROR: ${err.name}: ${err.message}`);
         setError(`Login failed: ${err.message}`);
       }
     } finally {

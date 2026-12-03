@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+      POSTGRES_DB: ${POSTGRES_DB:-Vehicle_Rental_System}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/createAllTables.sql:/docker-entrypoint-initdb.d/01-createAllTables.sql:ro
+      - ./database/create_vehicle_availability_trigger.sql:/docker-entrypoint-initdb.d/02-create_vehicle_availability_trigger.sql:ro
+      - ./database/update_maintenance_status.sql:/docker-entrypoint-initdb.d/03-update_maintenance_status.sql:ro
+      - ./database/insertSampleData.sql:/docker-entrypoint-initdb.d/04-insertSampleData.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - vrs-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${PORT:-3060}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-change_me_strong_password}
+      DB_NAME: ${DB_NAME:-Vehicle_Rental_System}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost,http://localhost:80,http://localhost:3000}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - vrs-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        REACT_APP_API_URL: ${REACT_APP_API_URL:-/api}
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - vrs-network
+
+volumes:
+  postgres_data:
+
+networks:
+  vrs-network:
+    driver: bridge

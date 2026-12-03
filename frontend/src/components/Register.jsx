@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AuthNavbar from './AuthNavbar';
+import API_BASE_URL from '../config/api';
 
 const Register = () => {
   const [formData, setFormData] = useState({
@@ -89,7 +90,7 @@ const Register = () => {
     
     try {
       // Check if backend server is running
-      const response = await fetch('http://localhost:3060/register', {
+      const response = await fetch(`${API_BASE_URL}/register`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -113,7 +114,7 @@ const Register = () => {
         // Try to parse as JSON if there's content
         data = responseText ? JSON.parse(responseText) : {};
       } catch (parseError) {
-        console.error('Error parsing response:', responseText);
+        console.error('Error parsing response:', parseError, responseText);
         throw new Error('Invalid response from server');
       }
       
