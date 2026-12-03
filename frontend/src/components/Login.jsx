@@ -85,6 +85,9 @@ const Login = () => {
             <h2 className="text-center text-3xl font-extrabold text-gray-900">
               Login
             </h2>
+            <p className="mt-2 text-center text-sm text-gray-600">
+              Sign in to Vehicle Rental System
+            </p>
           </div>
 
           <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
