@@ -19,7 +19,10 @@ RUN npm run build
 FROM nginx:1.27-alpine
 
 COPY --from=builder /app/build /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+ENV BACKEND_HOST=backend
+ENV NGINX_ENVSUBST_FILTER=BACKEND_HOST
+
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 
 EXPOSE 80
 

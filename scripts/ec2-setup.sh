@@ -61,7 +61,7 @@ else
 fi
 
 echo "[4/5] Preparing ${APP_DIR}..."
-mkdir -p "${APP_DIR}/database"
+mkdir -p "${APP_DIR}/database" "${APP_DIR}/nginx"
 chown -R "${TARGET_USER}:${TARGET_USER}" "${APP_DIR}"
 
 ENV_FILE="${APP_DIR}/.env"
@@ -94,6 +94,8 @@ CORS_ORIGIN=${CORS_VALUE}
 # Docker Hub Deployment (updated automatically on deploy)
 DOCKERHUB_USERNAME=replace_with_dockerhub_username
 IMAGE_TAG=latest
+BLUE_IMAGE_TAG=latest
+GREEN_IMAGE_TAG=latest
 EOF
 
   chown "${TARGET_USER}:${TARGET_USER}" "${ENV_FILE}"

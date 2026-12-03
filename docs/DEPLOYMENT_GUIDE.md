@@ -113,6 +113,26 @@ docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d --remove-orphans
 ```
 
+### Blue-Green Deployment & Instant Slot Rollback
+Production runs a zero-downtime Blue-Green architecture via `edge-proxy` (port `80`) routing to either `frontend-blue` → `backend-blue` or `frontend-green` → `backend-green`, sharing PostgreSQL (`db`).
+
+Check the currently active slot:
+```bash
+curl -fsSI http://<EC2_IP>/ | grep -i X-Deployment-Color
+# or on EC2:
+cat /opt/vehicle-rental/.active_color
+```
+
+Instant manual rollback (example: switching traffic back from `green` to `blue` in ~2 seconds):
+```bash
+cd /opt/vehicle-rental
+docker compose -f docker-compose.prod.yml up -d --no-deps backend-blue frontend-blue
+cp nginx/upstream-blue.inc nginx/active.inc
+docker compose -f docker-compose.prod.yml exec -T edge-proxy nginx -t
+docker compose -f docker-compose.prod.yml exec -T edge-proxy nginx -s reload
+echo "blue" > .active_color
+```
+
 ### PostgreSQL Backup & Restore
 ```bash
 # Backup

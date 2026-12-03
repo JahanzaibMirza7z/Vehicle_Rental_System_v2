@@ -21,8 +21,25 @@ services:
     networks:
       - vrs-network
 
-  backend:
-    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME is required}/vehicle-rental-backend:${IMAGE_TAG:-latest}
+  edge-proxy:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/edge.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx:/etc/nginx/bluegreen:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/edge-health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - vrs-network
+
+  backend-blue:
+    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME is required}/vehicle-rental-backend:${BLUE_IMAGE_TAG:-${IMAGE_TAG:-latest}}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -39,13 +56,42 @@ services:
     networks:
       - vrs-network
 
-  frontend:
-    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME is required}/vehicle-rental-frontend:${IMAGE_TAG:-latest}
+  frontend-blue:
+    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME is required}/vehicle-rental-frontend:${BLUE_IMAGE_TAG:-${IMAGE_TAG:-latest}}
     restart: unless-stopped
-    ports:
-      - "80:80"
+    environment:
+      BACKEND_HOST: backend-blue
     depends_on:
-      backend:
+      backend-blue:
+        condition: service_healthy
+    networks:
+      - vrs-network
+
+  backend-green:
+    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME is required}/vehicle-rental-backend:${GREEN_IMAGE_TAG:-${IMAGE_TAG:-latest}}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3060}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      DB_NAME: ${DB_NAME:-Vehicle_Rental_System}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - vrs-network
+
+  frontend-green:
+    image: ${DOCKERHUB_USERNAME:?DOCKERHUB_USERNAME is required}/vehicle-rental-frontend:${GREEN_IMAGE_TAG:-${IMAGE_TAG:-latest}}
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: backend-green
+    depends_on:
+      backend-green:
         condition: service_healthy
     networks:
       - vrs-network

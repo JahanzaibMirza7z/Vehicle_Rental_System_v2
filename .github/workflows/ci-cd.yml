@@ -470,7 +470,7 @@ jobs:
             echo "::notice::EC2 deployment skipped (requires main branch image push plus EC2_HOST, EC2_USER, EC2_SSH_KEY, DOCKERHUB_USERNAME, and DOCKERHUB_TOKEN secrets)."
           fi
 
-      - name: Copy production Compose and SQL init scripts to EC2
+      - name: Copy production Compose, SQL init scripts, and Nginx configs to EC2
         if: steps.deploy_check.outputs.can_deploy == 'true'
         uses: appleboy/scp-action@v1
         with:
@@ -478,11 +478,11 @@ jobs:
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
           port: ${{ secrets.EC2_PORT || 22 }}
-          source: "docker-compose.prod.yml,database/*.sql"
+          source: "docker-compose.prod.yml,database/*.sql,nginx/*"
           target: "/opt/vehicle-rental"
           overwrite: true
 
-      - name: Deploy new image tag with health check and auto-rollback
+      - name: Deploy to idle Blue/Green slot, verify health, and cut over traffic
         if: steps.deploy_check.outputs.can_deploy == 'true'
         uses: appleboy/ssh-action@v1
         env:
@@ -504,7 +504,23 @@ jobs:
               exit 1
             fi
 
-            PREVIOUS_TAG=$(grep -E '^IMAGE_TAG=' .env | tail -n 1 | cut -d'=' -f2- || true)
+            ACTIVE_COLOR="none"
+            if [ -f .active_color ]; then
+              recorded=$(tr -d '[:space:]' < .active_color || true)
+              if [ "$recorded" = "blue" ] || [ "$recorded" = "green" ]; then
+                ACTIVE_COLOR="$recorded"
+              fi
+            fi
+
+            if [ "$ACTIVE_COLOR" = "blue" ]; then
+              TARGET_COLOR="green"
+              TARGET_TAG_VAR="GREEN_IMAGE_TAG"
+            else
+              TARGET_COLOR="blue"
+              TARGET_TAG_VAR="BLUE_IMAGE_TAG"
+            fi
+
+            echo "Active slot: ${ACTIVE_COLOR} | Deploying new tag ${NEW_TAG} to target slot: ${TARGET_COLOR}"
 
             update_env_var() {
               key="$1"
@@ -518,39 +534,84 @@ jobs:
 
             update_env_var "DOCKERHUB_USERNAME" "$DOCKERHUB_USERNAME"
             update_env_var "IMAGE_TAG" "$NEW_TAG"
+            update_env_var "$TARGET_TAG_VAR" "$NEW_TAG"
 
             trap 'docker logout >/dev/null 2>&1 || true' EXIT
             printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
 
-            docker compose -f docker-compose.prod.yml pull
-            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+            # Ensure PostgreSQL stays healthy and running
+            docker compose -f docker-compose.prod.yml up -d db
 
-            healthy=false
+            # Pull and start ONLY the idle target slot (active slot continues serving live traffic)
+            docker compose -f docker-compose.prod.yml pull "backend-${TARGET_COLOR}" "frontend-${TARGET_COLOR}"
+            docker compose -f docker-compose.prod.yml up -d --no-deps "backend-${TARGET_COLOR}" "frontend-${TARGET_COLOR}"
+
+            # Verify target slot health BEFORE shifting any live traffic
+            target_healthy=false
             for i in $(seq 1 12); do
-              if curl -fsS http://127.0.0.1/api/health | grep -q '"database":"connected"' \
-                && curl -fsS -o /dev/null http://127.0.0.1/ \
-                && curl -fsS -o /dev/null http://127.0.0.1/api/search; then
-                healthy=true
+              if docker compose -f docker-compose.prod.yml exec -T "frontend-${TARGET_COLOR}" wget -qO- http://127.0.0.1/api/health 2>/dev/null | grep -q '"database":"connected"' \
+                && docker compose -f docker-compose.prod.yml exec -T "frontend-${TARGET_COLOR}" wget -qO- http://127.0.0.1/api/search 2>/dev/null | grep -q 'vehicle_id' \
+                && docker compose -f docker-compose.prod.yml exec -T "frontend-${TARGET_COLOR}" wget -qO- http://127.0.0.1/ >/dev/null 2>&1; then
+                target_healthy=true
                 break
               fi
               sleep 5
             done
 
-            if [ "$healthy" != "true" ]; then
-              echo "ERROR: Health verification failed after 60s. Dumping container status and logs..."
+            if [ "$target_healthy" != "true" ]; then
+              echo "ERROR: Target slot '${TARGET_COLOR}' failed pre-cutover health checks after 60s."
+              echo "Live traffic remains untouched on '${ACTIVE_COLOR}'. Dumping target logs..."
               docker compose -f docker-compose.prod.yml ps || true
-              docker compose -f docker-compose.prod.yml logs --tail=100 || true
+              docker compose -f docker-compose.prod.yml logs --tail=100 "backend-${TARGET_COLOR}" "frontend-${TARGET_COLOR}" || true
+              docker compose -f docker-compose.prod.yml stop "backend-${TARGET_COLOR}" "frontend-${TARGET_COLOR}" || true
+              exit 1
+            fi
 
-              if [ -n "$PREVIOUS_TAG" ] && [ "$PREVIOUS_TAG" != "latest" ] && [ "$PREVIOUS_TAG" != "$NEW_TAG" ]; then
-                echo "Rolling back to previous image tag: $PREVIOUS_TAG"
-                update_env_var "IMAGE_TAG" "$PREVIOUS_TAG"
-                docker compose -f docker-compose.prod.yml pull
-                docker compose -f docker-compose.prod.yml up -d --remove-orphans
-              else
-                echo "No prior immutable SHA tag available for rollback (previous tag: '${PREVIOUS_TAG:-none}')."
+            # Switch edge-proxy upstream config to the verified target slot
+            cp "nginx/upstream-${TARGET_COLOR}.inc" nginx/active.inc
+
+            edge_running=$(docker compose -f docker-compose.prod.yml ps -q --status running edge-proxy || true)
+            if [ -z "$edge_running" ]; then
+              # First Blue-Green migration: remove any legacy single-slot containers holding port 80
+              for svc in frontend backend; do
+                legacy_ids=$(docker ps -aq --filter "label=com.docker.compose.project=vehicle-rental" --filter "label=com.docker.compose.service=${svc}" || true)
+                if [ -n "$legacy_ids" ]; then
+                  docker rm -f $legacy_ids || true
+                fi
+              done
+              docker compose -f docker-compose.prod.yml up -d --no-deps edge-proxy
+            else
+              docker compose -f docker-compose.prod.yml exec -T edge-proxy nginx -t
+              docker compose -f docker-compose.prod.yml exec -T edge-proxy nginx -s reload
+            fi
+
+            # Post-cutover check via edge-proxy on port 80
+            live_healthy=false
+            for i in $(seq 1 6); do
+              if curl -fsS http://127.0.0.1/api/health | grep -q '"database":"connected"' \
+                && curl -fsS -o /dev/null http://127.0.0.1/; then
+                live_healthy=true
+                break
+              fi
+              sleep 3
+            done
+
+            if [ "$live_healthy" != "true" ]; then
+              echo "ERROR: Post-cutover check on port 80 failed. Rolling back edge-proxy..."
+              if [ "$ACTIVE_COLOR" != "none" ]; then
+                cp "nginx/upstream-${ACTIVE_COLOR}.inc" nginx/active.inc
+                docker compose -f docker-compose.prod.yml exec -T edge-proxy nginx -s reload || true
               fi
               exit 1
             fi
 
+            echo "${TARGET_COLOR}" > .active_color
+
+            # Stop the previous slot to free RAM on small EC2 instances (images stay cached for instant rollback)
+            if [ "$ACTIVE_COLOR" != "none" ] && [ "$ACTIVE_COLOR" != "$TARGET_COLOR" ]; then
+              docker compose -f docker-compose.prod.yml stop "backend-${ACTIVE_COLOR}" "frontend-${ACTIVE_COLOR}" || true
+            fi
+
             docker image prune -f
-            echo "Deployment succeeded on tag ${NEW_TAG}."
+            echo "Blue-Green cutover succeeded! Active slot: ${TARGET_COLOR} (tag ${NEW_TAG})."
+            curl -fsSI http://127.0.0.1/ | grep -i X-Deployment-Color || true
