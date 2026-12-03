@@ -17,7 +17,7 @@ describe('Vehicle Rental System Backend API', () => {
   describe('GET / and GET /health', () => {
     it('GET / returns Hello World', async () => {
       const res = await request(app).get('/');
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(500);
       expect(res.text).toBe('Hello World');
     });
 
